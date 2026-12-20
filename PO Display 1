@@ -1,0 +1,340 @@
+/* Create 11/15/26 via Copilot and Dean.  Displays a PO formatted with logo and Print/Email ready
+   Deployed as PO_Display and housed in GENERAL in FrontDoor*/
+
+/* ---------- Helper functions ---------- */
+if (!function_exists('po_h')) {
+    function po_h($value)
+    {
+        return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
+    }
+}
+
+if (!function_exists('po_date')) {
+    function po_date($value)
+    {
+        $value = trim((string)$value);
+        if ($value === '') {
+            return '';
+        }
+
+        $ts = strtotime($value);
+        return ($ts === false) ? $value : date('m/d/Y', $ts);
+    }
+}
+
+if (!function_exists('po_qty')) {
+    function po_qty($value)
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        $number = (float)$value;
+        if (floor($number) == $number) {
+            return number_format($number, 0);
+        }
+
+        return rtrim(rtrim(number_format($number, 4, '.', ','), '0'), '.');
+    }
+}
+
+/* ---------- Validate and escape incoming PO number ---------- */
+$poNumber = isset([PONumber]) ? trim((string)[PONumber]) : '';
+
+if ($poNumber === '') {
+    echo '<div style="font-family:Arial,sans-serif;padding:24px;color:#9b1c1c;">No PO Number was supplied.</div>';
+    return;
+}
+
+$poNumberSql = str_replace("'", "''", $poNumber);
+
+/*
+   PRSTADCD and PU_DocNo are selected from OWH based on the workbook mapping.
+   If the physical OWH column spelling differs, change only those two aliases.
+*/
+$sql = "
+SELECT
+    POW.PONUMBER,
+    POW.VendorID,
+    VND.VENDNAME AS VendName,
+    POW.PODate AS PO_DocDate,
+    CASE
+        WHEN POW.POType IN (1, 3) THEN 'Standard'
+        ELSE 'DropShip'
+    END AS PO_TYPE_DESC,
+    POW.LocnCode AS VADCDAP,
+    VNDADD.ADDRESS1 AS VAdd1,
+    LTRIM(RTRIM(
+        COALESCE(VNDADD.CITY, '') +
+        CASE WHEN NULLIF(LTRIM(RTRIM(VNDADD.STATE)), '') IS NOT NULL
+             THEN CASE WHEN NULLIF(LTRIM(RTRIM(VNDADD.CITY)), '') IS NOT NULL THEN ', ' ELSE '' END
+                  + LTRIM(RTRIM(VNDADD.STATE))
+             ELSE '' END +
+        CASE WHEN NULLIF(LTRIM(RTRIM(VNDADD.ZIPCODE)), '') IS NOT NULL
+             THEN ' ' + LTRIM(RTRIM(VNDADD.ZIPCODE))
+             ELSE '' END
+    )) AS VCityStateZip,
+    OWH.PRSTADCD,
+    POW.ShipToName,
+    POW.ShipToAdd1 AS STAddress1,
+    POW.ShipToCSZ AS StCSZ,
+    POW.ItemNmbr,
+    POW.Quantity AS PO_Qty,
+    POW.POD_UofM AS PO_UOM,
+    POW.VndItNum,
+    POW.ItemDesc,
+    POW.SOPNUMBE,
+    POW.PromisedDate AS PRMDTE,
+    POW.ReqDate AS ReqShip,
+    POW.PickUpDate,
+    POW.ShipMthd,
+    POW.AckDate AS ACK_Date,
+    POW.AckCode AS ACK_CODE,
+    OWH.PU_DocNo,
+	POW.LineNumber AS PO_Line
+FROM proln_flat.dbo.POWarehouse AS POW
+INNER JOIN proln.dbo.PM00200 AS VND WITH (NOLOCK)
+    ON VND.VENDORID = POW.VendorID
+LEFT OUTER JOIN proln.dbo.IV40700 AS VNDADD WITH (NOLOCK)
+    ON VNDADD.LOCNCODE = POW.LocnCode
+LEFT OUTER JOIN proln_flat.dbo.OrderWarehouse_Header AS OWH WITH (NOLOCK)
+    ON OWH.PONumber = POW.PONumber
+WHERE POW.PONumber = '" . $poNumberSql . "'
+ORDER BY POW.LineNumber;";
+
+sc_lookup(ds_po, $sql);
+
+if ({ds_po} === false) {
+    echo '<div style="font-family:Arial,sans-serif;padding:24px;color:#9b1c1c;">The purchase order query failed.</div>';
+    return;
+}
+
+if (empty({ds_po})) {
+    echo '<div style="font-family:Arial,sans-serif;padding:24px;color:#9b1c1c;">No purchase order was found for <strong>' . po_h($poNumber) . '</strong>.</div>';
+    return;
+}
+
+/* First row supplies the fields repeated on every POWarehouse detail row. */
+$head = {ds_po}[0];
+
+$PONUMBER      = $head[0];
+$VendorID      = $head[1];
+$VendName      = $head[2];
+$PO_DocDate    = $head[3];
+$POTypeDesc    = $head[4];
+$VADCDAP       = $head[5];
+$VAdd1         = $head[6];
+$VCityStateZip = $head[7];
+$PRSTADCD      = $head[8];
+$ShipToName    = $head[9];
+$STAddress1    = $head[10];
+$StCSZ         = $head[11];
+$SOPNUMBE      = $head[17];
+$PRMDTE        = $head[18];
+$ReqShip       = $head[19];
+$PickUpDate    = $head[20];
+$ShipMthd      = $head[21];
+$ACKDate       = $head[22];
+$ACKCode       = $head[23];
+$PUDocNo       = $head[24];
+
+/* ---------- Output ---------- */
+echo <<<'HTML'
+<style>
+    html, body {
+        margin: 0;
+        padding: 0;
+        background: #f4f6f8;
+        color: #1f2933;
+        font-family: Arial, Helvetica, sans-serif;
+    }
+    .po-shell {
+        max-width: 1050px;
+        margin: 0 auto;
+        padding: 18px;
+    }
+    .po-card {
+        background: #ffffff;
+        border: 1px solid #c9d2dc;
+        border-radius: 8px;
+        box-shadow: 0 3px 12px rgba(0,0,0,.12);
+        overflow: hidden;
+    }
+    .po-title {
+        background: #1f4e78;
+        color: #ffffff;
+        font-size: 22px;
+        font-weight: 700;
+        padding: 14px 18px;
+        letter-spacing: .2px;
+    }
+    .po-section {
+        padding: 14px 18px;
+    }
+    .po-summary {
+        display: grid;
+        grid-template-columns: 120px minmax(190px, 1fr) 120px minmax(190px, 1fr);
+        gap: 7px 12px;
+        align-items: start;
+    }
+    .po-label {
+        color: #3f4f5f;
+        font-size: 13px;
+        font-weight: 700;
+        padding-top: 2px;
+    }
+    .po-value {
+        min-height: 18px;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+    }
+    .po-address {
+        line-height: 1.45;
+    }
+    .po-section-title {
+        background: #d9eaf7;
+        border-top: 1px solid #adc7dc;
+        border-bottom: 1px solid #adc7dc;
+        color: #173a56;
+        font-size: 15px;
+        font-weight: 700;
+        padding: 8px 18px;
+    }
+    .po-table-wrap {
+        overflow-x: auto;
+    }
+    table.po-lines {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+    }
+    .po-lines th {
+        background: #eef4f8;
+        border-bottom: 2px solid #8baabd;
+        color: #263746;
+        font-size: 12px;
+        padding: 9px 8px;
+        text-align: left;
+    }
+    .po-lines td {
+        border-bottom: 1px solid #d8e0e7;
+        font-size: 13px;
+        padding: 9px 8px;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+    }
+    .po-lines tbody tr:nth-child(even) {
+        background: #f8fafc;
+    }
+    .po-num {
+        text-align: right !important;
+        white-space: nowrap;
+    }
+    .po-footer {
+        border-top: 1px solid #d7dee5;
+        padding: 12px 18px;
+        text-align: right;
+    }
+    .po-close {
+        background: #1f4e78;
+        border: 0;
+        border-radius: 4px;
+        color: #ffffff;
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 700;
+        padding: 9px 22px;
+    }
+    .po-close:hover {
+        background: #163a5b;
+    }
+    @media (max-width: 760px) {
+        .po-shell { padding: 8px; }
+        .po-summary { grid-template-columns: 105px 1fr; }
+        .po-title { font-size: 18px; }
+    }
+    @media print {
+        html, body { background: #ffffff; }
+        .po-shell { max-width: none; padding: 0; }
+        .po-card { border: 0; box-shadow: none; }
+        .po-footer { display: none; }
+    }
+</style>
+HTML;
+
+echo '<div class="po-shell"><div class="po-card">';
+echo '<div class="po-title">Purchase Order Status</div>';
+
+echo '<div class="po-section"><div class="po-summary">';
+echo '<div class="po-label">Vendor</div><div class="po-value">' . po_h($VendName) . '</div>';
+echo '<div class="po-label">Doc Date</div><div class="po-value">' . po_h(po_date($PO_DocDate)) . '</div>';
+echo '<div class="po-label">PO Number</div><div class="po-value">' . po_h($PONUMBER) . '</div>';
+echo '<div class="po-label">PO Type</div><div class="po-value">' . po_h($POTypeDesc) . '</div>';
+echo '<div class="po-label">Ship From</div><div class="po-value po-address">'
+   . po_h($VADCDAP) . '<br>'
+   . po_h($VAdd1) . '<br>'
+   . po_h($VCityStateZip) . '</div>';
+echo '<div class="po-label">Ship To</div><div class="po-value po-address">'
+   . po_h($PRSTADCD) . '<br>'
+   . po_h($ShipToName) . '<br>'
+   . po_h($STAddress1) . '<br>'
+   . po_h($StCSZ) . '</div>';
+echo '</div></div>';
+
+echo '<div class="po-section-title">Purchase Order Lines</div>';
+echo '<div class="po-table-wrap"><table class="po-lines">';
+echo '<colgroup><col style="width:7%"><col style="width:16%"><col style="width:11%"><col style="width:12%"><col style="width:17%"><col style="width:37%"></colgroup>';
+echo '<thead><tr>';
+echo '<th class="po-num">PO Line</th><th>ItemNmbr</th><th class="po-num">PurchQty</th><th>UoM</th><th>VndItem</th><th>Product</th>';
+echo '</tr></thead><tbody>';
+
+foreach ({ds_po} as $row) {
+    echo '<tr>';
+    echo '<td class="po-num">' . po_h($row[25]) . '</td>';
+    echo '<td>' . po_h($row[12]) . '</td>';
+    echo '<td class="po-num">' . po_h(po_qty($row[13])) . '</td>';
+    echo '<td>' . po_h($row[14]) . '</td>';
+    echo '<td>' . po_h($row[15]) . '</td>';
+    echo '<td>' . po_h($row[16]) . '</td>';
+    echo '</tr>';
+}
+
+echo '</tbody></table></div>';
+
+echo '<div class="po-section-title">Other Details</div>';
+echo '<div class="po-section"><div class="po-summary">';
+echo '<div class="po-label">Sales Order</div><div class="po-value">' . po_h($SOPNUMBE) . '</div>';
+echo '<div class="po-label">PrmDate</div><div class="po-value">' . po_h(po_date($PRMDTE)) . '</div>';
+echo '<div class="po-label">ReqShip</div><div class="po-value">' . po_h(po_date($ReqShip)) . '</div>';
+echo '<div class="po-label">Pick Up</div><div class="po-value">' . po_h(po_date($PickUpDate)) . '</div>';
+echo '<div class="po-label">Carrier</div><div class="po-value">' . po_h($ShipMthd) . '</div>';
+echo '<div class="po-label">Ack Date</div><div class="po-value">' . po_h(po_date($ACKDate)) . '</div>';
+echo '<div class="po-label">PU Doc No</div><div class="po-value">' . po_h($PUDocNo) . '</div>';
+echo '<div class="po-label">Ack Code</div><div class="po-value">' . po_h($ACKCode) . '</div>';
+echo '</div></div>';
+
+echo '<div class="po-footer"><button type="button" class="po-close" onclick="closePoModal();">Close</button></div>';
+echo '</div></div>';
+
+echo <<<'HTML'
+<script>
+function closePoModal() {
+    try {
+        if (window.parent && window.parent !== window && window.parent.tb_remove) {
+            window.parent.tb_remove();
+            return;
+        }
+        if (window.parent && window.parent !== window && window.parent.$) {
+            var $ = window.parent.$;
+            if ($.colorbox) {
+                $.colorbox.close();
+                return;
+            }
+        }
+    } catch (e) {
+        // Cross-frame restrictions or a different modal implementation.
+    }
+    window.close();
+}
+</script>
+HTML;
