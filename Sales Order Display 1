@@ -1,0 +1,430 @@
+/***********************************************************************************
+ * SalesOrder_Details_blank - Blank App (OnExecute) - Modal Order Detail (Echo-only)
+ * - Reads SOPNUMBE from GET/POST (trimmed).
+ * - Queries Proln_Flat_App.dbo views for Header + Lines (LTRIM/RTRIM guarded).
+ * - Responsive layout: fluid container, address grid, scrollable lines table.
+ * - Modal close button on menu bar 12-08-26 0018	
+ ***********************************************************************************/
+
+/* ---------- 1) Input from Scriptcase ---------- */
+
+$sop = trim((string)[SOPNUMBE]);
+
+if ($sop === '') {
+    echo "Missing SOPNUMBE.";
+    return;
+}
+$ENT = ENT_QUOTES;
+$ENC = 'UTF-8';
+/* ---------- 2) Logo Setup ---------- */
+$logoHtml = '<img src="https://portal.prolinehs.com/_images/ProLine-NEW-logo.jpg"
+                  alt="ProLine Logo"
+                  style="max-height:46px;width:auto;">';
+/* ---------- 3) Header query (normalize both sides) ---------- */
+$sql_header = "
+SELECT     RTRIM(SM.SopNumbe) AS SopNumbe, SM.DocDate, RTRIM(sm.CUSTNMBR) AS CustNmbr, RTRIM(sm.CSTPONBR) AS CstPONbr, sm.ReqShipDate, ISNULL(RTRIM(OWH.PONumber), '') AS PONumber, 
+RTRIM(sm.PRBTADCD) AS PRBTADCD, RTRIM(sm.PRSTADCD) AS PRSTADCD, RTRIM(sm.CUSTNAME) AS CustName, RTRIM(raBT.ADDRESS1) AS BT_Add1, RTRIM(raBT.ADDRESS2) AS BT_Add2, '' AS BT_Add3, RTRIM(raBT.CITY) + ', ' + RTRIM(raBT.STATE) + '. ' + RTRIM(raBT.ZIP) AS BT_Add4, RTRIM(sm.ShipToName) AS ShipToName, RTRIM(raST.ADDRESS1) AS ST_Add1, RTRIM(raST.ADDRESS2) AS ST_Add2, RTRIM('') AS ST_Add3, RTRIM(raST.CITY) + ', ' + RTRIM(raST.STATE) + '. ' + RTRIM(raST.ZIP) AS ST_Add4, sm.SUBTOTAL, sm.FRTAMNT, sm.MISCAMNT, sm.TAXAMNT, sm.DOCAMNT
+, RTRIM(tc.FileNameCat) AS FileNameCat, owh.EndPointPO,
+  RTRIM(ISNULL(sm.SHIPMTHD,'')) AS ShipMthd, owh.PrmShpDte AS PrmShpDt,
+  ISNULL(carrier.CARRIER,'') AS CarrierName
+FROM        PROLN_FLAT.dbo.OrderWarehouse_Header AS owh WITH (nolock) 
+INNER JOIN PROLN.dbo.SOP10100 AS sm WITH (nolock) ON owh.SopNumbe = sm.SOPNUMBE 
+INNER JOIN PROLN.dbo.RM00102 AS raBT WITH (nolock) ON raBT.CUSTNMBR = sm.CUSTNMBR AND raBT.ADRSCODE = sm.PRBTADCD 
+INNER JOIN PROLN.dbo.RM00102 AS raST WITH (nolock) ON raST.CUSTNMBR = sm.CUSTNMBR AND raST.ADRSCODE = sm.PRSTADCD
+LEFT OUTER JOIN TRAKR_DATA.dbo.Trakr_Catalog AS tc WITH (nolock) ON sm.SopNumbe = tc.SopNumbe
+OUTER APPLY (SELECT TOP (1) RTRIM(c.CARRIER) AS CARRIER
+             FROM PROLN.dbo.SY03000 c WITH (NOLOCK)
+             WHERE RTRIM(c.SHIPMTHD) = RTRIM(sm.SHIPMTHD)
+               AND c.SHIPTYPE = 1 ORDER BY c.CARRIER) carrier 
+WHERE     (sm.SOPTYPE = 2) AND (sm.VOIDSTTS = 0) 
+AND   RTRIM(LTRIM(sm.SopNumbe)) = RTRIM(LTRIM('" . str_replace("'", "''", $sop) . "'))
+";
+
+sc_lookup(v_header, $sql_header);
+
+/* Guard macro → PHP array and early exit on 0 rows */
+$vh = {v_header};
+if (!is_array($vh) || empty($vh)) {
+    echo "<!DOCTYPE html>";
+    echo "<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Order</title></head><body>";
+    echo "<p style=\"color:#b00;font-family:Segoe UI, Arial;margin:16px;\">No header found for SOPNUMBE: " . htmlspecialchars($sop, $ENT, $ENC) . "</p>";
+    echo "</body></html>";
+    return;
+}
+
+/* ---------- 4) Map + normalize + format header fields ---------- */
+$H = array();
+$H['SopNumbe']    = $vh[0][0];
+$H['DocDate']     = $vh[0][1];
+$H['CustNmbr']    = $vh[0][2];
+$H['CstPONbr']    = $vh[0][3];
+$H['ReqShipDate'] = $vh[0][4];
+$H['PONumber']    = $vh[0][5];
+$H['PRBTADCD']    = $vh[0][6];
+$H['PRSTADCD']    = $vh[0][7];
+$H['CustName']    = $vh[0][8];
+$H['BT_Add1']     = $vh[0][9];
+$H['BT_Add2']     = $vh[0][10];
+$H['BT_Add3']     = $vh[0][11];
+$H['BT_Add4']     = $vh[0][12];
+$H['ShipToName']  = $vh[0][13];
+$H['ST_Add1']     = $vh[0][14];
+$H['ST_Add2']     = $vh[0][15];
+$H['ST_Add3']     = $vh[0][16];
+$H['ST_Add4']     = $vh[0][17];
+$H['SUBTOTAL']    = $vh[0][18];
+$H['FRTAMNT']     = $vh[0][19];
+$H['MISCAMNT']    = $vh[0][20];
+$H['TAXAMNT']     = $vh[0][21];
+$H['DOCAMNT']     = $vh[0][22];
+$H['FileNameCat'] = $vh[0][23];
+$H['EndPointPO']  = $vh[0][24];
+$H['ShipMthd']    = $vh[0][25];
+$H['PrmShpDt']    = $vh[0][26];
+$H['CarrierName'] = $vh[0][27];
+
+/* Trim padding from CHAR(n) columns */
+$trimKeys = array('BT_Add1','BT_Add2','BT_Add3','BT_Add4','ShipToName','ST_Add1','ST_Add2','ST_Add3','ST_Add4','FileNameCat','EndPointPO');
+foreach ($trimKeys as $k) {
+    if (isset($H[$k])) {
+        $H[$k] = trim((string)$H[$k]);
+    }
+}
+
+/* Date & amount formatting inline */
+$H['DocDate']     = ($H['DocDate']     ? date('m/d/Y', strtotime(substr((string)$H['DocDate'], 0, 19))) : '');
+$H['ReqShipDate'] = ($H['ReqShipDate'] ? date('m/d/Y', strtotime(substr((string)$H['ReqShipDate'], 0, 19))) : '');
+$H['PrmShpDt'] = ($H['PrmShpDt'] && strtotime(substr((string)$H['PrmShpDt'],0,19))) ? date('m/d/Y', strtotime(substr((string)$H['PrmShpDt'],0,19))) : '';
+$H['SUBTOTAL']    = number_format((float)$H['SUBTOTAL'], 2);
+$H['FRTAMNT']     = number_format((float)$H['FRTAMNT'], 2);
+$H['MISCAMNT']    = number_format((float)$H['MISCAMNT'], 2);
+$H['TAXAMNT']     = number_format((float)$H['TAXAMNT'], 2);
+$H['DOCAMNT']     = number_format((float)$H['DOCAMNT'], 2);
+
+/* Mirror PRSTADCD → PTSTADCD (for label) */
+$H['PTSTADCD'] = $H['PRSTADCD'];
+
+/* ---------- 5) Lines query (normalize both sides) ---------- */
+$sql_lines = "
+SELECT  SopNumbe, ITEMNMBR, ITEMDESC, UOFM, LOCNCODE,
+        UNITPRCE, XTNDPRCE, PHONE3, case when dropship = 1 then 'Y' else 'N' end as DROPSHIPYN, QUANTITY
+FROM    Proln.dbo.SOP10200 with(nolock)
+WHERE   RTRIM(LTRIM(SopNumbe)) = RTRIM(LTRIM('" . str_replace("'", "''", $sop) . "'))
+ORDER BY PHONE3
+
+";
+
+sc_lookup(v_lines, $sql_lines);
+
+/* Build Lines rows HTML (zebra) */
+$linesHtml = '';
+$rowAlt = false;
+if (!empty({v_lines})) {
+    foreach ({v_lines} as $r) {
+        $rowAlt   = !$rowAlt;
+        $trClass  = $rowAlt ? 'line-row alt' : 'line-row';
+        $PHONE3   = htmlspecialchars($r[7], $ENT, $ENC);
+        $ITEMNMBR = htmlspecialchars($r[1], $ENT, $ENC);
+        $ITEMDESC = htmlspecialchars($r[2], $ENT, $ENC);
+        $UOFM     = htmlspecialchars($r[3], $ENT, $ENC);
+        $LOCNCODE = htmlspecialchars($r[4], $ENT, $ENC);
+        $UNITPRCE = number_format((float)$r[5], 2);
+        $XTNDPRCE = number_format((float)$r[6], 2);
+        $DROPSHIP = htmlspecialchars($r[8], $ENT, $ENC);
+        $QTY      = number_format((float)$r[9], 0);
+
+        $linesHtml .=
+            '<tr class="'.$trClass.'">'.
+            '<td class="c">'.$PHONE3.'</td>'.
+            '<td>'.$ITEMNMBR.'</td>'.
+            '<td>'.$ITEMDESC.'</td>'.
+            '<td class="w-qty c">'.$QTY.'</td>'.
+            '<td class="c">'.$UOFM.'</td>'.
+            '<td class="c">'.$LOCNCODE.'</td>'.
+            '<td class="w-ds c">'.$DROPSHIP.'</td>'.
+            '<td class="right">'.$UNITPRCE.'</td>'.
+            '<td class="right">'.$XTNDPRCE.'</td>'.
+            '</tr>';
+    }
+} else {
+    $linesHtml .= '<tr class="line-row"><td colspan="9" class="muted c">No line items</td></tr>';
+}
+
+/* Zero-suppression flags (hide freight/misc/tax rows when zero) */
+$showFreight = ((float)str_replace(',', '', $H['FRTAMNT'])) != 0.00;
+$showMisc    = ((float)str_replace(',', '', $H['MISCAMNT'])) != 0.00;
+$showTax     = ((float)str_replace(',', '', $H['TAXAMNT']))  != 0.00;
+
+/* Precompute escaped values for output */
+$SopNumbe_e    = htmlspecialchars($H['SopNumbe'], $ENT, $ENC);
+$PONumber_e    = ($H['PONumber']   === '' || $H['PONumber']   === null) ? '&nbsp;' : htmlspecialchars($H['PONumber'],   $ENT, $ENC);
+$DocDate_e     = ($H['DocDate']    === '' || $H['DocDate']    === null) ? '&nbsp;' : htmlspecialchars($H['DocDate'],    $ENT, $ENC);
+$CstPONbr_e    = ($H['CstPONbr']   === '' || $H['CstPONbr']   === null) ? '&nbsp;' : htmlspecialchars($H['CstPONbr'],   $ENT, $ENC);
+$ReqShipDate_e = ($H['ReqShipDate']=== '' || $H['ReqShipDate']=== null) ? '&nbsp;' : htmlspecialchars($H['ReqShipDate'], $ENT, $ENC);
+$EndPointPO_e  = ($H['EndPointPO'] === '' || $H['EndPointPO'] === null) ? '&nbsp;' : htmlspecialchars($H['EndPointPO'],  $ENT, $ENC);
+$ShipMthd_e = htmlspecialchars(trim((string)$H['ShipMthd']), $ENT, $ENC);
+$CarrierName_e = htmlspecialchars(trim((string)$H['CarrierName']), $ENT, $ENC);
+$PrmShpDt_e = htmlspecialchars($H['PrmShpDt'], $ENT, $ENC);
+
+$bill_l1b = htmlspecialchars(trim((string)$H['CustName']),  $ENT, $ENC);
+$bill_l2a = htmlspecialchars(trim((string)$H['PRBTADCD']),  $ENT, $ENC);
+$bill_l2b = htmlspecialchars(trim((string)$H['BT_Add1']),   $ENT, $ENC);
+$bill_l3  = htmlspecialchars(trim((string)$H['BT_Add2']),   $ENT, $ENC);
+$bill_l4  = htmlspecialchars(trim((string)$H['BT_Add3']),   $ENT, $ENC);
+$bill_l5  = htmlspecialchars(trim((string)$H['BT_Add4']),   $ENT, $ENC);
+
+$ship_l1b = htmlspecialchars(trim((string)$H['ShipToName']),$ENT, $ENC);
+$ship_l2a = htmlspecialchars(trim((string)$H['PTSTADCD']),  $ENT, $ENC);
+$ship_l2b = htmlspecialchars(trim((string)$H['ST_Add1']),   $ENT, $ENC);
+$ship_l3  = htmlspecialchars(trim((string)$H['ST_Add2']),   $ENT, $ENC);
+$ship_l4  = htmlspecialchars(trim((string)$H['ST_Add3']),   $ENT, $ENC);
+$ship_l5  = htmlspecialchars(trim((string)$H['ST_Add4']),   $ENT, $ENC);
+
+$Subtotal_e   = htmlspecialchars($H['SUBTOTAL'], $ENT, $ENC);
+$Freight_e    = htmlspecialchars($H['FRTAMNT'],  $ENT, $ENC);
+$Misc_e       = htmlspecialchars($H['MISCAMNT'], $ENT, $ENC);
+$Tax_e        = htmlspecialchars($H['TAXAMNT'],  $ENT, $ENC);
+$Total_e      = htmlspecialchars($H['DOCAMNT'],  $ENT, $ENC);
+$src_e        = ($H['FileNameCat'] === '' || $H['FileNameCat'] === null) ? '&nbsp;' : htmlspecialchars($H['FileNameCat'], $ENT, $ENC);
+
+/* Build conditional address rows as strings */
+$Bill_rows = '';
+if (trim((string)$H['BT_Add1']) !== '') {
+    $Bill_rows .= '<tr><td></td><td>'.$bill_l2b.'</td></tr>';
+}
+if (trim((string)$H['BT_Add2']) !== '') { $Bill_rows .= '<tr><td></td><td>'.$bill_l3.'</td></tr>'; }
+if (trim((string)$H['BT_Add3']) !== '') { $Bill_rows .= '<tr><td></td><td>'.$bill_l4.'</td></tr>'; }
+if (trim((string)$H['BT_Add4']) !== '') { $Bill_rows .= '<tr><td></td><td>'.$bill_l5.'</td></tr>'; }
+
+$Ship_rows = '';
+if (trim((string)$H['ST_Add1']) !== '') {
+    $Ship_rows .= '<tr><td></td><td>'.$ship_l2b.'</td></tr>';
+}
+if (trim((string)$H['ST_Add2']) !== '') { $Ship_rows .= '<tr><td></td><td>'.$ship_l3.'</td></tr>'; }
+if (trim((string)$H['ST_Add3']) !== '') { $Ship_rows .= '<tr><td></td><td>'.$ship_l4.'</td></tr>'; }
+if (trim((string)$H['ST_Add4']) !== '') { $Ship_rows .= '<tr><td></td><td>'.$ship_l5.'</td></tr>'; }
+
+/* ---------- 6) Emit HTML (echo-only) ---------- */
+echo '<!DOCTYPE html>';
+echo '<html lang="en">';
+echo '<head>';
+echo '  <meta charset="utf-8">';
+echo '  <meta name="viewport" content="width=device-width, initial-scale=1">';
+echo '  <title>Order</title>';
+echo '  <style>
+    :root {
+      --fg:#222; --muted:#667085; --line:#e5e7eb; --hard:#111827;
+      --brand:#0d6efd; --brand-600:#0b5ed7; --bg:#f8fafc;
+      --ext-col-width: 120px;
+      --container-max: 1100px;
+      --gap: 6px;
+      --radius: 10px;
+      --shadow: 0 1px 2px rgba(16,24,40,0.06), 0 1px 3px rgba(16,24,40,0.10);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--fg); background: #fff; font-family: Segoe UI, Roboto, Arial, Helvetica, sans-serif; font-size: clamp(12px, 1.6vw, 14px); line-height: 1.45; }
+
+    .page { max-width: var(--container-max); margin: 8px auto; padding: 0 var(--gap); }
+
+    /* Toolbar (title + back + logo) */
+    .toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; box-shadow: var(--shadow); }
+    .toolbar h1 { margin: 0; font-size: clamp(18px, 2.6vw, 22px); font-weight: 600; }
+    .toolbar .spacer { flex: 1; }
+    .toolbar .logo img { max-height: 46px; height: auto; width: auto; display: block; object-fit: contain; }
+
+    /* Buttons */
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 8px; font-size: 13px; line-height: 1.2; cursor: pointer; text-decoration: none; }
+    .btn-ghost { color: #111827; background: #fff; border: 1px solid #d0d7de; }
+    .btn-ghost:hover { background: #f6f8fa; }
+    .btn-primary { color: #fff; background: var(--brand); border: 1px solid var(--brand); }
+    .btn-primary:hover { background: var(--brand-600); border-color: var(--brand-600); }
+
+    /* Cards / sections */
+    .card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+    .card + .card { margin-top: var(--gap); }
+    .card .card-hd { padding: 10px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
+    .card .card-bd { padding: 6px 12px; }
+
+    .section { margin: 14px 0 8px; font-weight: 600; border-bottom: 1px solid var(--hard); padding-bottom: 4px; }
+
+    .right { text-align: right; }
+    .c { text-align: center; }
+    .muted { color: var(--muted); }
+
+    table { width: 100%; border-collapse: collapse; }
+    td, th { padding: 6px 8px; vertical-align: top; }
+
+    /* Key/Value grid (kept table-based for alignment) */
+    .kv td { padding: 3px 8px; line-height: 1.2; }
+    .kv .key { white-space: nowrap; font-weight: 600; color: #344054; }
+    .order-grid { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px 18px; }
+    .order-col { min-width:0; }
+    .order-row { display:grid; grid-template-columns: 110px minmax(0,1fr); align-items:baseline; gap: 6px; padding: 3px 0; }
+    .order-row .key { font-weight:600; color:#344054; white-space:nowrap; }
+    .order-row .val { text-align:left; overflow-wrap:anywhere; }
+    @media(max-width:800px) { .order-grid { grid-template-columns: 1fr 1fr; } }
+    @media(max-width:520px) { .order-grid { grid-template-columns: 1fr; } }
+    .close-modal { border:1px solid #d0d7de; background:white; border-radius:7px; font-size:22px; line-height:1; padding:5px 11px; cursor:pointer; }
+
+    /* Addresses: two columns that stack */
+    .addr-grid { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
+    @media (min-width: 768px) { .addr-grid { grid-template-columns: 1fr 1fr; } }
+
+    .addr-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .addr-table col.label { width: 72px; }
+    .addr-table col.value { width: auto; }
+    .addr-table td { padding: 0 6px; line-height: 1.18; vertical-align: top; }
+    .addr-table td:first-child { padding-right: 8px; white-space: nowrap; font-size: 12px; color: #475467; }
+    .addr-table .name { margin-bottom: 2px; font-weight: 600; color: #101828; }
+
+    /* Lines table */
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+    .lines { font-size: 12px; min-width: 760px; }
+    .lines thead th { position: sticky; top: 0; background: #f9fafb; border-bottom: 1px solid var(--line); font-weight: 700; padding: 5px 8px; color: #344054; }
+    .lines td { padding: 3px 8px; line-height: 1.15; }
+    .lines .line-row td { border-bottom: 1px solid var(--line); }
+    .lines .line-row.alt td { background: #fcfcfd; }
+    .w-ds { width: 36px; }
+    .w-qty { width: 56px; white-space: nowrap; text-align: center; }
+
+    /* Totals aligned under Extended column */
+    .totals-wrap { margin-top: 6px; }
+    .totals { width: 100%; border-collapse: collapse; }
+    .totals colgroup col.label-col { width: calc(100% - var(--ext-col-width)); }
+    .totals colgroup col.value-col { width: var(--ext-col-width); }
+    .totals td { padding: 6px 8px; }
+    .totals .label { text-align: right; color: #475467; }
+    .totals .value { text-align: right; font-variant-numeric: tabular-nums; }
+    .totals .separator { border-top: 1px solid var(--hard); height: 0; padding: 0; }
+    .totals .bold { font-weight: 700; }
+    .totals .source-row { font-size: 11px; line-height: 1.2; color: var(--muted); }
+
+    /* Print tweaks */
+    @media print {
+      @page { margin: 12mm; }
+      .page { max-width: none; margin: 0; padding: 0; }
+      .toolbar, .btn, .back-controls, .table-wrap { box-shadow: none; }
+      .table-wrap { border: none; overflow: visible; }
+      .lines thead th { position: static; }
+      a { color: black; text-decoration: none; }
+    }
+  </style>';
+echo '</head>';
+echo '<body>';
+echo '  <div class="page">';
+
+  /* Modal toolbar and compact three-column header. */
+echo ' <div class="toolbar">';
+echo ' <h1>Sales Order Details</h1><div class="spacer"></div>';
+echo ' <div class="logo">'.$logoHtml.'</div>';
+echo ' <button type="button" id="btnClose" class="close-modal"
+        title="Close" aria-label="Close">&times;</button>';
+echo ' </div>';
+
+
+
+echo '    <div class="card" style="margin-top:var(--gap);"><div class="card-bd">';
+echo '      <div class="order-grid">';
+echo '        <div class="order-col">';
+echo '          <div class="order-row"><span class="key">Order No.</span><span class="val">'.$SopNumbe_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">Order Date</span><span class="val">'.$DocDate_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">Requested Ship</span><span class="val">'.$ReqShipDate_e.'</span></div>';
+echo '        </div><div class="order-col">';
+echo '          <div class="order-row"><span class="key">PO Number</span><span class="val">'.$PONumber_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">Customer PO</span><span class="val">'.$CstPONbr_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">End Point PO</span><span class="val">'.$EndPointPO_e.'</span></div>';
+echo '        </div><div class="order-col">';
+echo '          <div class="order-row"><span class="key">Ship By</span><span class="val">'.$ShipMthd_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">Carrier</span><span class="val">'.$CarrierName_e.'</span></div>';
+echo '          <div class="order-row"><span class="key">MFG Date</span><span class="val">'.$PrmShpDt_e.'</span></div>';
+echo '        </div></div></div></div>';
+  /* ---------- Addresses ---------- */
+echo '    <div class="card">';
+
+echo '      <div class="card-bd">';
+echo '        <div class="addr-grid">';
+
+echo '          <div>';
+echo '            <table class="addr-table"><colgroup><col class="label"><col class="value"></colgroup>';
+echo '              <tr><td><strong>Bill To:</strong></td><td class="name">'.$bill_l1b.'</td></tr>';
+echo                 $Bill_rows;
+echo '            </table>';
+echo '          </div>';
+
+echo '          <div>';
+echo '            <table class="addr-table"><colgroup><col class="label"><col class="value"></colgroup>';
+echo '              <tr><td><strong>Ship To:</strong></td><td class="name">'.$ship_l1b.'</td></tr>';
+echo                 $Ship_rows;
+echo '            </table>';
+echo '          </div>';
+
+echo '        </div>';
+echo '      </div>';
+echo '    </div>';
+
+  /* ---------- Line Items ---------- */
+echo '    <div class="card">';
+
+echo '      <div class="card-bd">';
+echo '        <div class="table-wrap">';
+echo '          <table class="lines">';
+echo '            <colgroup>
+                    <col style="width:60px;">
+                    <col style="width:150px;">
+                    <col style="width:auto;">
+                    <col style="width:56px;">
+                    <col style="width:70px;">
+                    <col style="width:100px;">
+                    <col style="width:36px;">
+                    <col style="width:110px;">
+                    <col style="width: var(--ext-col-width);">
+                  </colgroup>';
+echo '            <thead>
+                    <tr>
+                      <th class="c">Line</th>
+                      <th>Item</th>
+                      <th>Description</th>
+                      <th class="c">QTY</th>
+                      <th class="c">U/M</th>
+                      <th class="c">Locn</th>
+                      <th class="c">D/S</th>
+                      <th class="right">Each</th>
+                      <th class="right">Extended</th>
+                    </tr>
+                  </thead>';
+echo '            <tbody>';
+echo                 $linesHtml;
+echo '            </tbody>';
+echo '          </table>';
+echo '        </div>';
+echo '      </div>';
+echo '    </div>';
+
+  /* ---------- Totals ---------- */
+echo '    <div class="card">';
+echo '      <div class="card-hd">Totals</div>';
+echo '      <div class="card-bd">';
+echo '        <div class="totals-wrap">';
+echo '          <table class="totals">';
+echo '            <colgroup><col class="label-col"><col class="value-col"></colgroup>';
+echo '            <tr><td class="separator" colspan="2"></td></tr>';
+echo '            <tr><td class="label">Subtotal</td><td class="value">'.$Subtotal_e.'</td></tr>';
+if ($showFreight) { echo '      <tr><td class="label">Freight</td><td class="value">'.$Freight_e.'</td></tr>'; }
+if ($showMisc)    { echo '      <tr><td class="label">Misc</td><td class="value">'.$Misc_e.'</td></tr>'; }
+if ($showTax)     { echo '      <tr><td class="label">Tax</td><td class="value">'.$Tax_e.'</td></tr>'; }
+echo '            <tr><td class="label bold">Total</td><td class="value bold">'.$Total_e.'</td></tr>';
+echo '            <tr class="source-row"><td class="label" style="text-align:left;">Source: '.$src_e.'</td><td></td></tr>';
+echo '          </table>';
+echo '        </div>';
+echo '      </div>';
+echo '    </div>';
+
+echo '  </div>'; // .page
+echo '<script>
+document.getElementById("btnClose").addEventListener("click", function() {
+    if (window.parent && typeof window.parent.tb_remove === "function") {
+        window.parent.tb_remove();
+    }
+});
+</script>';
+echo '</body></html>';
